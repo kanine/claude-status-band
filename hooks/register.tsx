@@ -197,7 +197,7 @@ export const register: Register = on => {
         <Box width="100%">
           <Text>
             {data.branch ? <Text color="magenta">{`(${data.branch}${data.dirty ? '*' : ''}) `}</Text> : null}
-            <Text color="yellow">{`[${data.model}${level ? `/${level}` : ''}]`}</Text>
+            <Text color="#333333">{`[${data.model}${level ? `/${level}` : ''}]`}</Text>
           </Text>
         </Box>
       </Box>
