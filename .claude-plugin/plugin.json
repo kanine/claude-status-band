@@ -1,20 +1,26 @@
 {
   "name": "status-band",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Band above the prompt showing cwd, branch, model, context and 5h/7d quota pace, mirroring the terminal status line.",
   "types": "./types/index.d.ts",
   "userConfig": {
     "logUsage": {
       "type": "boolean",
       "title": "Log usage",
-      "description": "Append a usage record after each turn to a JSONL log capped at the last 100 turns.",
+      "description": "After each turn, write a usage record as its own file in the usage spool folder.",
       "default": false
     },
-    "logPath": {
+    "logDir": {
       "type": "string",
-      "title": "Usage log path",
-      "description": "Where to write the usage log. Empty uses <config dir>/status-band/usage.jsonl (~/.claude unless CLAUDE_CONFIG_DIR is set).",
+      "title": "Usage spool folder",
+      "description": "Folder for the usage files. Empty uses <config dir>/usage-spool (~/.claude unless CLAUDE_CONFIG_DIR is set).",
       "default": ""
+    },
+    "keepFiles": {
+      "type": "number",
+      "title": "Usage files to keep",
+      "description": "How many of this mod's newest usage files to keep in the folder; older ones are deleted after each write.",
+      "default": 25
     }
   }
 }

@@ -30,25 +30,22 @@ Only on the `desktop` surface. In the terminal CLI, VS Code and mobile the hook
 passes through, so the existing status line is the only thing there. The band
 also steps aside while a survey holds that slot.
 
-### Usage log (optional)
+### Usage files (optional)
 
-Off by default. Turn on **Log usage** (`logUsage`) and the band appends one JSON
-line per turn to a log that keeps only the **last 100 turns**:
+Off by default. Turn on **Log usage** (`logUsage`) and, after each turn, the
+band writes one JSON file with the session's usage to a spool folder:
 
 ```
-~/.claude/status-band/usage.jsonl
+~/.claude/usage-spool/
 ```
 
-That is `$CLAUDE_CONFIG_DIR/status-band/usage.jsonl` when `CLAUDE_CONFIG_DIR` is
-set, and `%USERPROFILE%\.claude\status-band\usage.jsonl` on Windows. Set
-**Usage log path** (`logPath`) to write somewhere else; a leading `~/` is
-expanded.
+That is `$CLAUDE_CONFIG_DIR/usage-spool` when `CLAUDE_CONFIG_DIR` is set, and
+`%USERPROFILE%\.claude\usage-spool` on Windows. **Usage spool folder**
+(`logDir`) sets another folder; a leading `~/` is expanded.
 
-Each line holds the time, session id, turn id, how the turn ended, its
-duration, project, branch, model id, effort, context %, the raw rate limits
-(`kind`, `percentUsed`, `resetsAt`) and the turn's token counts. Subagent turns
-are not logged. Sessions sharing the file take turns writing it, so lines from
-parallel sessions aren't lost.
+**Usage files to keep** (`keepFiles`, default 25) is how many of the band's
+own files are kept. After each write, its older files beyond that number are
+deleted. Files in the folder from other writers are never touched.
 
 Set the options when installing, in the config menu, or for a folder loaded
 with `CLAUDE_CODE_PLUGIN_DIRS`, in `~/.claude/settings.json`:
@@ -56,16 +53,59 @@ with `CLAUDE_CODE_PLUGIN_DIRS`, in `~/.claude/settings.json`:
 ```json
 {
   "pluginConfigs": {
-    "status-band": { "options": { "logUsage": true } }
+    "status-band": { "options": { "logUsage": true, "keepFiles": 25 } }
   }
 }
 ```
 
-Read it with, for example:
+#### File names
 
-```bash
-tail -n 5 ~/.claude/status-band/usage.jsonl | jq -c '{time, contextPercent, rateLimits}'
 ```
+<UTC time>-status-band-<session id>-<turn id>.json
+20261204T094407104Z-status-band-fc0ae08a-6b97-4473-b1b2-dd394e2642e4-6c647787-f6cc-49d3-88e6-6869581a01c0.json
+```
+
+The time is `yyyymmddTHHMMSSmmmZ`, so names sort by time. Session and turn id
+make each name unique, even for sessions writing in the same millisecond.
+Name parts hold only letters, digits, `-` and `_`.
+
+Each file is written once and never changed. It is first written as
+`<name>.json.tmp` and then renamed to `<name>.json`, so a `.json` file is
+always complete. A `.tmp` file of the band's that is more than 60 seconds old
+is left from an interrupted write and is deleted.
+
+No file is written for a turn whose response carried no rate limits.
+Subagent turns are not written.
+
+#### File format
+
+One JSON object followed by a newline. Optional fields are omitted, not
+`null`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `tool` | string | Always `claude` |
+| `account` | string | Name of the config folder, e.g. `.claude` |
+| `source` | string | Always `status-band` |
+| `host` | string | `windows` when the config folder is a Windows path, else `wsl` |
+| `session` | string | Session id |
+| `turnId` | string | Turn id |
+| `time` | string, ISO 8601 UTC | When the turn completed |
+| `observedAt` | string, ISO 8601 UTC | When the main thread's last API response arrived, the reading `rateLimits` comes from; `time` when the band has seen none since it loaded |
+| `rateLimits` | array | One entry per window; never empty |
+| `rateLimits[].kind` | string | `five_hour`, `seven_day`, or a gateway's `spend_limit`; other kinds may appear |
+| `rateLimits[].percentUsed` | number, optional | Used, 0–100 with at most one decimal; past 100 on an exceeded spend limit. Absent when `missing` |
+| `rateLimits[].resetsAt` | string, ISO 8601, optional | When the window resets |
+| `rateLimits[].missing` | `true`, optional | `five_hour` or `seven_day` was not in the response; the entry has only `kind` and `missing` |
+| `contextPercent` | number | Context window used, 0–100 |
+| `costUsd` | number, optional | The session's cost so far as `/cost` totals it (an estimate); absent where the host keeps no cost ledger |
+| `model` | string | Model id, e.g. `claude-opus-5-5` |
+| `effort` | string, optional | Effort level |
+| `project` | string | Working directory |
+| `branch` | string, optional | Git branch; absent outside a repository |
+| `reason` | string | How the turn ended, e.g. `answer` |
+| `durationMs` | number | The turn's duration |
+| `tokens` | object | The turn's token counts as the engine reports them |
 
 ## Requirements
 
@@ -185,11 +225,11 @@ useful for checking that the module loads.
 
 | Path | Purpose |
 | --- | --- |
-| `.claude-plugin/plugin.json` | Manifest: name, version, path to the state contract, the usage-log options |
+| `.claude-plugin/plugin.json` | Manifest: name, version, path to the state contract, the usage-file options |
 | `.claude-plugin/marketplace.json` | Makes this repository a marketplace for `/plugin install` |
 | `hooks/hooks.json` | Names the hooks module |
-| `hooks/register.tsx` | The hooks: refresh on session start, each turn and every 60s; draw `AbovePrompt`; write the optional usage log |
-| `tests/usage-log.test.ts` | Tests for the usage log, run with `claude plugin test .` |
+| `hooks/register.tsx` | The hooks: refresh on session start, each turn and every 60s; draw `AbovePrompt`; write the optional usage files |
+| `tests/usage-files.test.ts` | Tests for the usage files, run with `claude plugin test .` |
 | `types/index.d.ts` | Contract for the `status-band.info` value kept in `$.state` |
 | `tsconfig.json` | Type-checking; extends the generated `.claude-plugin/types/tsconfig.json` |
 

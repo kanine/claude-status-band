@@ -115,57 +115,100 @@ async function refresh($: any, git = true) {
   await update($, info, () => next)
 }
 
-// usage log: one JSON line per main-thread turn, newest last, capped
-const LOG_CAP = 100
+// usage spool: one file per main-thread turn, written once and never changed,
+// so sessions writing at the same moment never share a file. Each write keeps
+// only this mod's newest `keep` files in the folder.
+const KEEP_DEFAULT = 25
+const TMP_STALE_MS = 60000
+const SOURCE = 'status-band'
+// clock time of the main thread's last API response, for observedAt
+let observedAt: number | undefined
 
-async function logFile($: any, configured: string) {
+async function configDir($: any) {
   const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE')) || ''
-  if (configured.trim()) {
-    const p = configured.trim()
-    return /^~[\\/]/.test(p) && home ? `${home}${p.slice(1)}` : p
-  }
   const config = (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home}/.claude` : '')
-  if (!config) return ''
-  return `${config.replace(/[\\/]+$/, '')}/status-band/usage.jsonl`
+  return { home, config: config.replace(/[\\/]+$/, '') }
 }
 
-async function logTurn($: any, path: string, e: any) {
+async function spoolDir($: any, configured: string) {
+  const { home, config } = await configDir($)
+  const p = configured.trim()
+  if (p) return /^~[\\/]/.test(p) && home ? `${home}${p.slice(1)}` : p.replace(/[\\/]+$/, '')
+  return config ? `${config}/usage-spool` : ''
+}
+
+// sortable UTC stamp with milliseconds: 20261204T094407104Z
+const stamp = (ms: number) => new Date(ms).toISOString().replace(/[-:.]/g, '')
+const safe = (s: unknown) => String(s ?? '').replace(/[^\w-]/g, '').slice(0, 64) || 'none'
+const ours = (name: string) => name.includes(`-${SOURCE}-`)
+
+async function spoolTurn($: any, dir: string, keep: number, e: any) {
   const usage = await $.session.usage()
+  const limits: any[] = usage.rateLimits ?? []
+  if (!limits.length) return
+  // a window the response left out is still an observation: send it as missing
+  const rateLimits = [...limits]
+  for (const kind of ['five_hour', 'seven_day']) {
+    if (!rateLimits.some(l => l.kind === kind)) rateLimits.push({ kind, missing: true })
+  }
   const data: BandInfo | null = await read($, info)
+  const now = await $.clock.now()
+  const { config } = await configDir($)
+  const session = await $.session.id()
   const entry = {
-    time: new Date(await $.clock.now()).toISOString(),
-    session: await $.session.id(),
+    tool: 'claude',
+    account: config.split(/[\\/]/).pop() || '.claude',
+    source: SOURCE,
+    host: /^[a-z]:/i.test(config) || config.includes('\\') ? 'windows' : 'wsl',
+    session,
     turnId: e.turnId,
-    reason: e.reason,
-    durationMs: e.durationMs,
-    project: data?.cwd ?? (await $.session.root()),
-    branch: data?.branch || undefined,
+    time: new Date(now).toISOString(),
+    observedAt: new Date(observedAt ?? now).toISOString(),
+    rateLimits,
+    contextPercent: usage.context.percent,
+    costUsd: usage.cost?.usd,
     model: await $.session.model(),
     effort: data?.effort,
-    contextPercent: usage.context.percent,
-    rateLimits: usage.rateLimits,
+    project: data?.cwd ?? (await $.session.root()),
+    branch: data?.branch || undefined,
+    reason: e.reason,
+    durationMs: e.durationMs,
     tokens: e.usage,
   }
-  const line = JSON.stringify(entry)
+  // time first so names sort by it; session and turn make it unique
+  const name = `${stamp(now)}-${SOURCE}-${safe(session)}-${safe(e.turnId)}.json`
+  const tmp = `${dir}/${name}.tmp`
+  await $.fs.write(tmp, `${JSON.stringify(entry)}\n`)
+  try {
+    // a new name: the rename replaces nothing, so no reader can be in its way
+    await $.fs.rename(tmp, `${dir}/${name}`)
+  } catch (err) {
+    await $.fs.remove(tmp).catch(() => {})
+    throw err
+  }
+  await rotate($, dir, keep, now)
+}
 
-  // read-trim-write guarded by the file's version, so sessions sharing the log
-  // take turns instead of dropping each other's lines
-  for (let attempt = 0; attempt < 5; attempt++) {
-    let version = 0
-    let lines: string[] = []
-    if (await $.fs.exists(path)) {
-      version = (await $.fs.stat(path)).version
-      lines = String(await $.fs.read(path)).split('\n').filter((l: string) => l.trim())
-    }
-    const kept = [...lines, line].slice(-LOG_CAP)
-    const r = await $.fs.write(path, `${kept.join('\n')}\n`, { ifVersion: version })
-    if (r.isSet) return
+async function rotate($: any, dir: string, keep: number, now: number) {
+  const entries: { name: string; kind: string; mtimeMs: number }[] = await $.fs.list(dir)
+  const files = entries
+    .filter(f => f.kind === 'file' && ours(f.name) && f.name.endsWith('.json'))
+    .map(f => f.name)
+    .sort()
+  const stale = entries.filter(
+    f => f.kind === 'file' && ours(f.name) && f.name.endsWith('.tmp') && now - f.mtimeMs > TMP_STALE_MS,
+  )
+  // sessions rotating at once may race for the same file: a failed remove is fine
+  for (const name of [...files.slice(0, Math.max(files.length - keep, 0)), ...stale.map(f => f.name)]) {
+    await $.fs.remove(`${dir}/${name}`).catch(() => {})
   }
 }
 
 export const register: Register = (on, options) => {
-  const opts = (options ?? {}) as { logUsage?: boolean; logPath?: string }
+  const opts = (options ?? {}) as { logUsage?: boolean; logDir?: string; keepFiles?: number | string }
   const logging = opts.logUsage === true
+  const wanted = Number(opts.keepFiles)
+  const keep = Number.isInteger(wanted) && wanted >= 1 ? wanted : KEEP_DEFAULT
 
   on('session.start', ($, e, next) => {
     refresh($).catch(() => {})
@@ -179,14 +222,17 @@ export const register: Register = (on, options) => {
       effort = typeof e.effort === 'number' ? String(e.effort) : e.effort
       refresh($, false).catch(() => {})
     }
-    return yield* next(e)
+    const result = yield* next(e)
+    // each step is one API response: when the rate limits were last read
+    if (logging && e.agentId === undefined) observedAt = await $.clock.now()
+    return result
   })
 
   on('turn.complete', ($, e, next) => {
     refresh($).catch(() => {})
     if (logging && e.agentId === undefined) {
-      logFile($, opts.logPath ?? '')
-        .then(path => (path ? logTurn($, path, e) : undefined))
+      spoolDir($, opts.logDir ?? '')
+        .then(dir => (dir ? spoolTurn($, dir, keep, e) : undefined))
         .catch(() => {})
     }
     return next(e)
