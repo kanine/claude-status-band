@@ -142,6 +142,20 @@ const stamp = (ms: number) => new Date(ms).toISOString().replace(/[-:.]/g, '')
 const safe = (s: unknown) => String(s ?? '').replace(/[^\w-]/g, '').slice(0, 64) || 'none'
 const ours = (name: string) => name.includes(`-${SOURCE}-`)
 
+// what the session runs on: windows, wsl, macos or linux (unix when uname fails)
+let hostKind: string | undefined
+async function hostOf($: any, config: string) {
+  if (hostKind) return hostKind
+  if (/^[a-z]:/i.test(config) || config.includes('\\')) hostKind = 'windows'
+  else if ((await $.env.get('WSL_DISTRO_NAME')) || (await $.env.get('WSL_INTEROP'))) hostKind = 'wsl'
+  else {
+    const r = await $.process.run(['uname', '-s']).catch(() => null)
+    const name = r?.exitCode === 0 ? String(r.stdout).trim() : ''
+    hostKind = name === 'Darwin' ? 'macos' : name === 'Linux' ? 'linux' : 'unix'
+  }
+  return hostKind
+}
+
 async function spoolTurn($: any, dir: string, keep: number, e: any) {
   const usage = await $.session.usage()
   const limits: any[] = usage.rateLimits ?? []
@@ -159,7 +173,7 @@ async function spoolTurn($: any, dir: string, keep: number, e: any) {
     tool: 'claude',
     account: config.split(/[\\/]/).pop() || '.claude',
     source: SOURCE,
-    host: /^[a-z]:/i.test(config) || config.includes('\\') ? 'windows' : 'wsl',
+    host: await hostOf($, config),
     session,
     turnId: e.turnId,
     time: new Date(now).toISOString(),

@@ -10,7 +10,7 @@ type File = { text: string; mtimeMs: number }
 function engine(
   on: any,
   files: Map<string, File>,
-  opts: { cost?: number; limits?: any[] } = {},
+  opts: { cost?: number; limits?: any[]; env?: Record<string, string>; uname?: string } = {},
 ) {
   let renamed: () => void = () => {}
   let rotated: () => void = () => {}
@@ -18,7 +18,8 @@ function engine(
   const listed = () => new Promise<void>(resolve => { rotated = resolve })
   const now = Date.parse('2026-12-04T10:00:00.123Z')
 
-  on('env.get', (_: any, e: any) => ({ value: e.name === 'HOME' ? '/home/u' : undefined }))
+  const env: Record<string, string> = { HOME: '/home/u', ...opts.env }
+  on('env.get', (_: any, e: any) => ({ value: env[e.name] }))
   on('clock.now', () => ({ value: now }))
   on('clock.sleep', () => ({ value: undefined }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -36,7 +37,11 @@ function engine(
   }))
   on('state.get', () => ({ value: { value: null, version: 0 } }))
   on('state.set', () => ({ value: { isSet: true, version: 1 } }))
-  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
+  on('process.run', (_: any, e: any) =>
+    e.argv?.[0] === 'uname' && opts.uname !== undefined
+      ? { value: { exitCode: 0, stdout: `${opts.uname}\n`, stderr: '' } }
+      : { value: { exitCode: 1, stdout: '', stderr: '' } },
+  )
   on('fs.write', (_: any, e: any) => {
     files.set(e.path, { text: e.text, mtimeMs: now })
     return { value: undefined }
@@ -78,7 +83,7 @@ const NEW = (dir: string) => `${dir}/20261204T100000123Z-status-band-sess-1-t1.j
 
 test('writes one uniquely named file per turn in the default folder', { options: { logUsage: true } }, async ($, on) => {
   const files = new Map<string, File>()
-  const fake = engine(on, files, { cost: 0.25 })
+  const fake = engine(on, files, { cost: 0.25, env: { WSL_DISTRO_NAME: 'Ubuntu' } })
   on('turn.complete', () => ({ text: 'ok' }))
 
   const done = fake.listed()
@@ -116,7 +121,7 @@ test('another session in the same millisecond gets its own file', { options: { l
 
 test('keeps only the newest 25 of its own files by default', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {
   const old = Array.from({ length: 30 }, (_, i) => `${DIR}/20261204T0900${String(i).padStart(2, '0')}000Z-status-band-old-t${i}.json`)
-  const other = `${DIR}/20261204T080000000Z-statusline-x-1.json`
+  const other = `${DIR}/20261204T080000000Z-other-writer-x-1.json`
   const files = new Map<string, File>([...old, other].map(p => [p, { text: '{}\n', mtimeMs: 0 }]))
   const fake = engine(on, files)
   on('turn.complete', () => ({ text: 'ok' }))
@@ -187,6 +192,18 @@ test('writes nothing when there are no rate limits', { options: { logUsage: true
   await settle()
 
   expect(files.size).toBe(0)
+})
+
+test('reports a macOS host from uname', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {
+  const files = new Map<string, File>()
+  const fake = engine(on, files, { uname: 'Darwin' })
+  on('turn.complete', () => ({ text: 'ok' }))
+
+  const done = fake.written()
+  await $.turn.complete(turn(1) as any)
+  await done
+
+  expect(JSON.parse(files.get(NEW(DIR))!.text).host).toBe('macos')
 })
 
 test('writes nothing when logging is off', async ($, on) => {

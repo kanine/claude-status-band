@@ -62,7 +62,7 @@ with `CLAUDE_CODE_PLUGIN_DIRS`, in `~/.claude/settings.json`:
 
 ```
 <UTC time>-status-band-<session id>-<turn id>.json
-20261204T094407104Z-status-band-fc0ae08a-6b97-4473-b1b2-dd394e2642e4-6c647787-f6cc-49d3-88e6-6869581a01c0.json
+20260101T120000000Z-status-band-11111111-2222-3333-4444-555555555555-66666666-7777-8888-9999-000000000000.json
 ```
 
 The time is `yyyymmddTHHMMSSmmmZ`, so names sort by time. Session and turn id
@@ -87,7 +87,7 @@ One JSON object followed by a newline. Optional fields are omitted, not
 | `tool` | string | Always `claude` |
 | `account` | string | Name of the config folder, e.g. `.claude` |
 | `source` | string | Always `status-band` |
-| `host` | string | `windows` when the config folder is a Windows path, else `wsl` |
+| `host` | string | What the session runs on: `windows` (the config folder is a Windows path), `wsl` (`WSL_DISTRO_NAME` or `WSL_INTEROP` is set), else from `uname -s`: `macos`, `linux`, or `unix` when it reports neither |
 | `session` | string | Session id |
 | `turnId` | string | Turn id |
 | `time` | string, ISO 8601 UTC | When the turn completed |
@@ -206,8 +206,9 @@ useful for checking that the module loads.
   reload" above, and confirm with the user first), saves reload the module in
   open desktop sessions; without it, open a new session to pick up changes.
   Values in `$.state` survive a reload; module variables start over.
-- Validate after each change. `claude` may not be on the WSL `PATH`; the desktop
-  app's bundled CLI works too (`~/.claude/remote/ccd-cli/<version>`):
+- Validate after each change. Where `claude` is not on the `PATH` (e.g. a
+  desktop-app-only install), the app's bundled CLI works too
+  (`~/.claude/remote/ccd-cli/<version>`):
 
   ```bash
   claude plugin validate /absolute/path/to/status-band
