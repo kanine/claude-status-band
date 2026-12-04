@@ -115,7 +115,58 @@ async function refresh($: any, git = true) {
   await update($, info, () => next)
 }
 
-export const register: Register = on => {
+// usage log: one JSON line per main-thread turn, newest last, capped
+const LOG_CAP = 100
+
+async function logFile($: any, configured: string) {
+  const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE')) || ''
+  if (configured.trim()) {
+    const p = configured.trim()
+    return /^~[\\/]/.test(p) && home ? `${home}${p.slice(1)}` : p
+  }
+  const config = (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home}/.claude` : '')
+  if (!config) return ''
+  return `${config.replace(/[\\/]+$/, '')}/status-band/usage.jsonl`
+}
+
+async function logTurn($: any, path: string, e: any) {
+  const usage = await $.session.usage()
+  const data: BandInfo | null = await read($, info)
+  const entry = {
+    time: new Date(await $.clock.now()).toISOString(),
+    session: await $.session.id(),
+    turnId: e.turnId,
+    reason: e.reason,
+    durationMs: e.durationMs,
+    project: data?.cwd ?? (await $.session.root()),
+    branch: data?.branch || undefined,
+    model: await $.session.model(),
+    effort: data?.effort,
+    contextPercent: usage.context.percent,
+    rateLimits: usage.rateLimits,
+    tokens: e.usage,
+  }
+  const line = JSON.stringify(entry)
+
+  // read-trim-write guarded by the file's version, so sessions sharing the log
+  // take turns instead of dropping each other's lines
+  for (let attempt = 0; attempt < 5; attempt++) {
+    let version = 0
+    let lines: string[] = []
+    if (await $.fs.exists(path)) {
+      version = (await $.fs.stat(path)).version
+      lines = String(await $.fs.read(path)).split('\n').filter((l: string) => l.trim())
+    }
+    const kept = [...lines, line].slice(-LOG_CAP)
+    const r = await $.fs.write(path, `${kept.join('\n')}\n`, { ifVersion: version })
+    if (r.isSet) return
+  }
+}
+
+export const register: Register = (on, options) => {
+  const opts = (options ?? {}) as { logUsage?: boolean; logPath?: string }
+  const logging = opts.logUsage === true
+
   on('session.start', ($, e, next) => {
     refresh($).catch(() => {})
     // keeps "time left" ticking between turns
@@ -133,6 +184,11 @@ export const register: Register = on => {
 
   on('turn.complete', ($, e, next) => {
     refresh($).catch(() => {})
+    if (logging && e.agentId === undefined) {
+      logFile($, opts.logPath ?? '')
+        .then(path => (path ? logTurn($, path, e) : undefined))
+        .catch(() => {})
+    }
     return next(e)
   })
 

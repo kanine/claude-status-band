@@ -30,6 +30,43 @@ Only on the `desktop` surface. In the terminal CLI, VS Code and mobile the hook
 passes through, so the existing status line is the only thing there. The band
 also steps aside while a survey holds that slot.
 
+### Usage log (optional)
+
+Off by default. Turn on **Log usage** (`logUsage`) and the band appends one JSON
+line per turn to a log that keeps only the **last 100 turns**:
+
+```
+~/.claude/status-band/usage.jsonl
+```
+
+That is `$CLAUDE_CONFIG_DIR/status-band/usage.jsonl` when `CLAUDE_CONFIG_DIR` is
+set, and `%USERPROFILE%\.claude\status-band\usage.jsonl` on Windows. Set
+**Usage log path** (`logPath`) to write somewhere else; a leading `~/` is
+expanded.
+
+Each line holds the time, session id, turn id, how the turn ended, its
+duration, project, branch, model id, effort, context %, the raw rate limits
+(`kind`, `percentUsed`, `resetsAt`) and the turn's token counts. Subagent turns
+are not logged. Sessions sharing the file take turns writing it, so lines from
+parallel sessions aren't lost.
+
+Set the options when installing, in the config menu, or for a folder loaded
+with `CLAUDE_CODE_PLUGIN_DIRS`, in `~/.claude/settings.json`:
+
+```json
+{
+  "pluginConfigs": {
+    "status-band": { "options": { "logUsage": true } }
+  }
+}
+```
+
+Read it with, for example:
+
+```bash
+tail -n 5 ~/.claude/status-band/usage.jsonl | jq -c '{time, contextPercent, rateLimits}'
+```
+
 ## Requirements
 
 - Claude Code with mod (hooks module) support. Built and validated on 2.1.293.
@@ -148,10 +185,11 @@ useful for checking that the module loads.
 
 | Path | Purpose |
 | --- | --- |
-| `.claude-plugin/plugin.json` | Manifest: name, version, path to the state contract |
+| `.claude-plugin/plugin.json` | Manifest: name, version, path to the state contract, the usage-log options |
 | `.claude-plugin/marketplace.json` | Makes this repository a marketplace for `/plugin install` |
 | `hooks/hooks.json` | Names the hooks module |
-| `hooks/register.tsx` | The hooks: refresh on session start, each turn and every 60s; draw `AbovePrompt` |
+| `hooks/register.tsx` | The hooks: refresh on session start, each turn and every 60s; draw `AbovePrompt`; write the optional usage log |
+| `tests/usage-log.test.ts` | Tests for the usage log, run with `claude plugin test .` |
 | `types/index.d.ts` | Contract for the `status-band.info` value kept in `$.state` |
 | `tsconfig.json` | Type-checking; extends the generated `.claude-plugin/types/tsconfig.json` |
 

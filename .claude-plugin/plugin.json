@@ -1,6 +1,20 @@
 {
   "name": "status-band",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Band above the prompt showing cwd, branch, model, context and 5h/7d quota pace, mirroring the terminal status line.",
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "logUsage": {
+      "type": "boolean",
+      "title": "Log usage",
+      "description": "Append a usage record after each turn to a JSONL log capped at the last 100 turns.",
+      "default": false
+    },
+    "logPath": {
+      "type": "string",
+      "title": "Usage log path",
+      "description": "Where to write the usage log. Empty uses <config dir>/status-band/usage.jsonl (~/.claude unless CLAUDE_CONFIG_DIR is set).",
+      "default": ""
+    }
+  }
 }
