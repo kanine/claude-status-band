@@ -1,6 +1,6 @@
 {
   "name": "status-band",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Band above the prompt showing cwd, branch, model, context and 5h/7d quota pace, mirroring the terminal status line.",
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -19,7 +19,7 @@
     "keepFiles": {
       "type": "number",
       "title": "Usage files to keep",
-      "description": "How many of this mod's newest usage files to keep in the folder; older ones are deleted after each write.",
+      "description": "How many of the newest usage files to keep for each session; that session's older ones, and any older than 24 hours, are deleted after each write.",
       "default": 25
     }
   }

@@ -117,9 +117,11 @@ async function refresh($: any, git = true) {
 
 // usage spool: one file per main-thread turn, written once and never changed,
 // so sessions writing at the same moment never share a file. Each write keeps
-// only this mod's newest `keep` files in the folder.
+// only the newest `keep` files of the session that wrote it, and clears any
+// session's files older than MAX_AGE_MS.
 const KEEP_DEFAULT = 25
 const TMP_STALE_MS = 60000
+const MAX_AGE_MS = 24 * 60 * 60 * 1000
 const SOURCE = 'status-band'
 // clock time of the main thread's last API response, for observedAt
 let observedAt: number | undefined
@@ -141,6 +143,12 @@ async function spoolDir($: any, configured: string) {
 const stamp = (ms: number) => new Date(ms).toISOString().replace(/[-:.]/g, '')
 const safe = (s: unknown) => String(s ?? '').replace(/[^\w-]/g, '').slice(0, 64) || 'none'
 const ours = (name: string) => name.includes(`-${SOURCE}-`)
+const sessionPart = (session: unknown) => `-${SOURCE}-${safe(session)}-`
+// the write time from a file's name, so ended sessions' files age out too
+const writtenAt = (name: string) => {
+  const m = /^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)(\d{3})Z-/.exec(name)
+  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]) : undefined
+}
 
 // what the session runs on: windows, wsl, macos or linux (unix when uname fails)
 let hostKind: string | undefined
@@ -200,20 +208,32 @@ async function spoolTurn($: any, dir: string, keep: number, e: any) {
     await $.fs.remove(tmp).catch(() => {})
     throw err
   }
-  await rotate($, dir, keep, now)
+  await rotate($, dir, keep, now, session)
 }
 
-async function rotate($: any, dir: string, keep: number, now: number) {
+async function rotate($: any, dir: string, keep: number, now: number, session: unknown) {
   const entries: { name: string; kind: string; mtimeMs: number }[] = await $.fs.list(dir)
+  // the cap is per session, so a busy session never pushes out another's files
+  const mine = sessionPart(session)
   const files = entries
-    .filter(f => f.kind === 'file' && ours(f.name) && f.name.endsWith('.json'))
+    .filter(f => f.kind === 'file' && f.name.includes(mine) && f.name.endsWith('.json'))
     .map(f => f.name)
     .sort()
   const stale = entries.filter(
     f => f.kind === 'file' && ours(f.name) && f.name.endsWith('.tmp') && now - f.mtimeMs > TMP_STALE_MS,
   )
-  // sessions rotating at once may race for the same file: a failed remove is fine
-  for (const name of [...files.slice(0, Math.max(files.length - keep, 0)), ...stale.map(f => f.name)]) {
+  const expired = entries.filter(f => {
+    if (f.kind !== 'file' || !ours(f.name) || !f.name.endsWith('.json')) return false
+    const at = writtenAt(f.name)
+    return at !== undefined && now - at > MAX_AGE_MS
+  })
+  const doomed = new Set([
+    ...files.slice(0, Math.max(files.length - keep, 0)),
+    ...stale.map(f => f.name),
+    ...expired.map(f => f.name),
+  ])
+  // stale and expired files are cleared whatever session left them; a failed remove is fine
+  for (const name of doomed) {
     await $.fs.remove(`${dir}/${name}`).catch(() => {})
   }
 }

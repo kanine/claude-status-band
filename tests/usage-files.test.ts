@@ -119,8 +119,8 @@ test('another session in the same millisecond gets its own file', { options: { l
   expect(jsonFiles(files, DIR)).toEqual([NEW(DIR), twin].sort())
 })
 
-test('keeps only the newest 25 of its own files by default', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {
-  const old = Array.from({ length: 30 }, (_, i) => `${DIR}/20261204T0900${String(i).padStart(2, '0')}000Z-status-band-old-t${i}.json`)
+test('keeps only the newest 25 of its session\'s files by default', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {
+  const old = Array.from({ length: 30 }, (_, i) => `${DIR}/20261204T0900${String(i).padStart(2, '0')}000Z-status-band-sess-1-t${i}.json`)
   const other = `${DIR}/20261204T080000000Z-other-writer-x-1.json`
   const files = new Map<string, File>([...old, other].map(p => [p, { text: '{}\n', mtimeMs: 0 }]))
   const fake = engine(on, files)
@@ -140,7 +140,7 @@ test('keeps only the newest 25 of its own files by default', { options: { logUsa
 })
 
 test('keepFiles sets how many files are kept', { options: { logUsage: true, logDir: DIR, keepFiles: 3 } }, async ($, on) => {
-  const old = Array.from({ length: 5 }, (_, i) => `${DIR}/20261204T09000${i}000Z-status-band-old-t${i}.json`)
+  const old = Array.from({ length: 5 }, (_, i) => `${DIR}/20261204T09000${i}000Z-status-band-sess-1-t${i}.json`)
   const files = new Map<string, File>(old.map(p => [p, { text: '{}\n', mtimeMs: 0 }]))
   const fake = engine(on, files)
   on('turn.complete', () => ({ text: 'ok' }))
@@ -151,6 +151,37 @@ test('keepFiles sets how many files are kept', { options: { logUsage: true, logD
   await settle()
 
   expect(jsonFiles(files, DIR)).toEqual([old[3], old[4], NEW(DIR)])
+})
+
+test('leaves other sessions\' files alone', { options: { logUsage: true, logDir: DIR, keepFiles: 2 } }, async ($, on) => {
+  const theirs = Array.from({ length: 5 }, (_, i) => `${DIR}/20261204T09000${i}000Z-status-band-sess-2-t${i}.json`)
+  const mine = Array.from({ length: 3 }, (_, i) => `${DIR}/20261204T09100${i}000Z-status-band-sess-1-t${i}.json`)
+  const files = new Map<string, File>([...theirs, ...mine].map(p => [p, { text: '{}\n', mtimeMs: 0 }]))
+  const fake = engine(on, files)
+  on('turn.complete', () => ({ text: 'ok' }))
+
+  const done = fake.listed()
+  await $.turn.complete(turn(1) as any)
+  await done
+  await settle()
+
+  expect(jsonFiles(files, DIR)).toEqual([...theirs, mine[2], NEW(DIR)].sort())
+})
+
+test('deletes any session\'s files older than 24 hours', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {
+  const expired = `${DIR}/20261203T095959000Z-status-band-sess-2-t1.json`
+  const recent = `${DIR}/20261203T100001000Z-status-band-sess-2-t2.json`
+  const other = `${DIR}/20261201T000000000Z-other-writer-x-1.json`
+  const files = new Map<string, File>([expired, recent, other].map(p => [p, { text: '{}\n', mtimeMs: 0 }]))
+  const fake = engine(on, files)
+  on('turn.complete', () => ({ text: 'ok' }))
+
+  const done = fake.listed()
+  await $.turn.complete(turn(1) as any)
+  await done
+  await settle()
+
+  expect(jsonFiles(files, DIR)).toEqual([other, recent, NEW(DIR)].sort())
 })
 
 test('clears its own stale temp files', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {

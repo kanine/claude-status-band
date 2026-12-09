@@ -44,8 +44,11 @@ That is `$CLAUDE_CONFIG_DIR/usage-spool` when `CLAUDE_CONFIG_DIR` is set, and
 (`logDir`) sets another folder; a leading `~/` is expanded.
 
 **Usage files to keep** (`keepFiles`, default 25) is how many of the band's
-own files are kept. After each write, its older files beyond that number are
-deleted. Files in the folder from other writers are never touched.
+files are kept for each session. After each write, that session's older files
+beyond that number are deleted, so a busy session never pushes out another
+session's files. Any of the band's files more than 24 hours old, by the time in
+its name, are also deleted, so files of sessions that have ended age out.
+Files in the folder from other writers are never touched.
 
 Set the options when installing, in the config menu, or for a folder loaded
 with `CLAUDE_CODE_PLUGIN_DIRS`, in `~/.claude/settings.json`:
