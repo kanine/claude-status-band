@@ -10,7 +10,7 @@ type File = { text: string; mtimeMs: number }
 function engine(
   on: any,
   files: Map<string, File>,
-  opts: { cost?: number; limits?: any[]; env?: Record<string, string>; uname?: string } = {},
+  opts: { cost?: number; limits?: any[]; env?: Record<string, string>; uname?: string; clock?: { now: number } } = {},
 ) {
   let renamed: () => void = () => {}
   let rotated: () => void = () => {}
@@ -20,7 +20,7 @@ function engine(
 
   const env: Record<string, string> = { HOME: '/home/u', ...opts.env }
   on('env.get', (_: any, e: any) => ({ value: env[e.name] }))
-  on('clock.now', () => ({ value: now }))
+  on('clock.now', () => ({ value: opts.clock?.now ?? now }))
   on('clock.sleep', () => ({ value: undefined }))
   on('session.id', () => ({ value: 'sess-1' }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
@@ -182,6 +182,34 @@ test('deletes any session\'s files older than 24 hours', { options: { logUsage: 
   await settle()
 
   expect(jsonFiles(files, DIR)).toEqual([other, recent, NEW(DIR)].sort())
+})
+
+test('writes a reading during a long turn every 2 minutes', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {
+  const files = new Map<string, File>()
+  const start = Date.parse('2026-12-04T10:00:00.000Z')
+  const clock = { now: start }
+  engine(on, files, { clock })
+  on('turn.step', async function* (_: any, e: any) {
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [] }
+  })
+  const step = async (index: number, at: number) => {
+    clock.now = start + at
+    const it = ($ as any).turn.step({ turnId: 't1', index, model: 'claude-opus-5-5', messageCount: 1 })
+    for await (const _ of it) { /* drain */ }
+    await settle()
+  }
+
+  await step(0, 0)
+  await step(1, 60000)
+  expect(jsonFiles(files, DIR)).toEqual([])
+  await step(2, 125000)
+  await step(3, 180000)
+  await step(4, 250000)
+  expect(jsonFiles(files, DIR)).toEqual([
+    `${DIR}/20261204T100205000Z-status-band-sess-1-t1-s2.json`,
+    `${DIR}/20261204T100410000Z-status-band-sess-1-t1-s4.json`,
+  ])
+  expect(JSON.parse(files.get(`${DIR}/20261204T100205000Z-status-band-sess-1-t1-s2.json`)!.text).reason).toBe('step')
 })
 
 test('clears its own stale temp files', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {

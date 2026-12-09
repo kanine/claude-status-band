@@ -122,6 +122,10 @@ async function refresh($: any, git = true) {
 const KEEP_DEFAULT = 25
 const TMP_STALE_MS = 60000
 const MAX_AGE_MS = 24 * 60 * 60 * 1000
+// during a long turn, a reading is also written once the last is this old
+const MID_TURN_MS = 120000
+// clock time of this session's last spool write, or of its turn's first step
+let lastSpoolAt = 0
 const SOURCE = 'status-band'
 // clock time of the main thread's last API response, for observedAt
 let observedAt: number | undefined
@@ -164,6 +168,7 @@ async function hostOf($: any, config: string) {
   return hostKind
 }
 
+// e: turn.complete's input, or { turnId, step, reason: 'step' } for a mid-turn reading
 async function spoolTurn($: any, dir: string, keep: number, e: any) {
   const usage = await $.session.usage()
   const limits: any[] = usage.rateLimits ?? []
@@ -197,8 +202,9 @@ async function spoolTurn($: any, dir: string, keep: number, e: any) {
     durationMs: e.durationMs,
     tokens: e.usage,
   }
-  // time first so names sort by it; session and turn make it unique
-  const name = `${stamp(now)}-${SOURCE}-${safe(session)}-${safe(e.turnId)}.json`
+  // time first so names sort by it; session, turn and step make it unique
+  const step = e.step === undefined ? '' : `-s${safe(e.step)}`
+  const name = `${stamp(now)}-${SOURCE}-${safe(session)}-${safe(e.turnId)}${step}.json`
   const tmp = `${dir}/${name}.tmp`
   await $.fs.write(tmp, `${JSON.stringify(entry)}\n`)
   try {
@@ -258,7 +264,19 @@ export const register: Register = (on, options) => {
     }
     const result = yield* next(e)
     // each step is one API response: when the rate limits were last read
-    if (logging && e.agentId === undefined) observedAt = await $.clock.now()
+    if (logging && e.agentId === undefined) {
+      const now = await $.clock.now()
+      observedAt = now
+      // a long turn writes a reading every MID_TURN_MS, so readers aren't left
+      // with the last turn's numbers until this one ends
+      if (e.index === 0) lastSpoolAt = now
+      else if (now - lastSpoolAt >= MID_TURN_MS) {
+        lastSpoolAt = now
+        spoolDir($, opts.logDir ?? '')
+          .then(dir => (dir ? spoolTurn($, dir, keep, { turnId: e.turnId, step: e.index, reason: 'step' }) : undefined))
+          .catch(() => {})
+      }
+    }
     return result
   })
 

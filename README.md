@@ -33,7 +33,9 @@ also steps aside while a survey holds that slot.
 ### Usage files (optional)
 
 Off by default. Turn on **Log usage** (`logUsage`) and, after each turn, the
-band writes one JSON file with the session's usage to a spool folder:
+band writes one JSON file with the session's usage to a spool folder. During a
+long turn it also writes one after an API response whenever its last file is 2
+minutes old or more, so readers aren't left with the previous turn's numbers:
 
 ```
 ~/.claude/usage-spool/
@@ -65,11 +67,12 @@ with `CLAUDE_CODE_PLUGIN_DIRS`, in `~/.claude/settings.json`:
 
 ```
 <UTC time>-status-band-<session id>-<turn id>.json
+<UTC time>-status-band-<session id>-<turn id>-s<step>.json   (during a turn)
 20260101T120000000Z-status-band-11111111-2222-3333-4444-555555555555-66666666-7777-8888-9999-000000000000.json
 ```
 
-The time is `yyyymmddTHHMMSSmmmZ`, so names sort by time. Session and turn id
-make each name unique, even for sessions writing in the same millisecond.
+The time is `yyyymmddTHHMMSSmmmZ`, so names sort by time. Session, turn id and
+step make each name unique, even for sessions writing in the same millisecond.
 Name parts hold only letters, digits, `-` and `_`.
 
 Each file is written once and never changed. It is first written as
@@ -106,9 +109,9 @@ One JSON object followed by a newline. Optional fields are omitted, not
 | `effort` | string, optional | Effort level |
 | `project` | string | Working directory |
 | `branch` | string, optional | Git branch; absent outside a repository |
-| `reason` | string | How the turn ended, e.g. `answer` |
-| `durationMs` | number | The turn's duration |
-| `tokens` | object | The turn's token counts as the engine reports them |
+| `reason` | string | How the turn ended, e.g. `answer`; `step` for a file written during a turn |
+| `durationMs` | number, optional | The turn's duration; absent during a turn |
+| `tokens` | object, optional | The turn's token counts as the engine reports them; absent during a turn |
 
 ## Requirements
 
