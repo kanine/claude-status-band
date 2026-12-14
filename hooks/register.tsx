@@ -127,6 +127,16 @@ const MID_TURN_MS = 120000
 // clock time of this session's last spool write, or of its turn's first step
 let lastSpoolAt = 0
 const SOURCE = 'status-band'
+// the mod's version from its own manifest, read once; undefined when unreadable
+let modVersion: Promise<string | undefined> | undefined
+const versionOf = ($: any) =>
+  (modVersion ??= $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`).then(
+    (text: string) => {
+      const v = JSON.parse(text)?.version
+      return typeof v === 'string' ? v : undefined
+    },
+    () => undefined,
+  ))
 // clock time of the main thread's last API response, for observedAt
 let observedAt: number | undefined
 
@@ -186,6 +196,7 @@ async function spoolTurn($: any, dir: string, keep: number, e: any) {
     tool: 'claude',
     account: config.split(/[\\/]/).pop() || '.claude',
     source: SOURCE,
+    version: await versionOf($),
     host: await hostOf($, config),
     session,
     turnId: e.turnId,

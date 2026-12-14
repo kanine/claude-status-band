@@ -42,6 +42,12 @@ function engine(
       ? { value: { exitCode: 0, stdout: `${opts.uname}\n`, stderr: '' } }
       : { value: { exitCode: 1, stdout: '', stderr: '' } },
   )
+  on('fs.read', (_: any, e: any) => {
+    if (e.path.endsWith('/.claude-plugin/plugin.json')) return { value: JSON.stringify({ name: 'status-band', version: '9.8.7' }) }
+    const f = files.get(e.path)
+    if (!f) throw new Error('ENOENT')
+    return { value: f.text }
+  })
   on('fs.write', (_: any, e: any) => {
     files.set(e.path, { text: e.text, mtimeMs: now })
     return { value: undefined }
@@ -96,6 +102,7 @@ test('writes one uniquely named file per turn in the default folder', { options:
   expect(entry.tool).toBe('claude')
   expect(entry.account).toBe('.claude')
   expect(entry.source).toBe('status-band')
+  expect(entry.version).toBe('9.8.7')
   expect(entry.host).toBe('wsl')
   expect(entry.session).toBe('sess-1')
   expect(entry.turnId).toBe('t1')

@@ -93,6 +93,7 @@ One JSON object followed by a newline. Optional fields are omitted, not
 | `tool` | string | Always `claude` |
 | `account` | string | Name of the config folder, e.g. `.claude` |
 | `source` | string | Always `status-band` |
+| `version` | string, optional | Version of the mod that wrote the file, from its `plugin.json`, e.g. `0.3.4`; absent if the manifest could not be read |
 | `host` | string | What the session runs on: `windows` (the config folder is a Windows path), `wsl` (`WSL_DISTRO_NAME` or `WSL_INTEROP` is set), else from `uname -s`: `macos`, `linux`, or `unix` when it reports neither |
 | `session` | string | Session id |
 | `turnId` | string | Turn id |
