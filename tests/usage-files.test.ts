@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
 const DIR = '/spool'
 const DEFAULT_DIR = '/home/u/.claude/usage-spool'
@@ -10,7 +10,7 @@ type File = { text: string; mtimeMs: number }
 function engine(
   on: any,
   files: Map<string, File>,
-  opts: { cost?: number; limits?: any[]; env?: Record<string, string>; uname?: string; clock?: { now: number } } = {},
+  opts: { cost?: number; limits?: any[]; env?: Record<string, string>; uname?: string; ownClock?: boolean } = {},
 ) {
   let renamed: () => void = () => {}
   let rotated: () => void = () => {}
@@ -20,8 +20,11 @@ function engine(
 
   const env: Record<string, string> = { HOME: '/home/u', ...opts.env }
   on('env.get', (_: any, e: any) => ({ value: env[e.name] }))
-  on('clock.now', () => ({ value: opts.clock?.now ?? now }))
-  on('clock.sleep', () => ({ value: undefined }))
+  // ownClock: the test answers $.clock itself, with mock.clock
+  if (!opts.ownClock) {
+    on('clock.now', () => ({ value: now }))
+    on('clock.sleep', () => ({ value: undefined }))
+  }
   on('session.id', () => ({ value: 'sess-1' }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.root', () => ({ value: '/home/u/proj' }))
@@ -191,32 +194,49 @@ test('deletes any session\'s files older than 24 hours', { options: { logUsage: 
   expect(jsonFiles(files, DIR)).toEqual([other, recent, NEW(DIR)].sort())
 })
 
-test('writes a reading during a long turn every 2 minutes', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {
+test('writes a reading every 2 minutes during a turn, even mid-step', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {
   const files = new Map<string, File>()
-  const start = Date.parse('2026-12-04T10:00:00.000Z')
-  const clock = { now: start }
-  engine(on, files, { clock })
+  const clock = mock.clock(on, { now: Date.parse('2026-12-04T10:00:00.000Z') })
+  engine(on, files, { ownClock: true })
+  on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: 'ok' }))
+  // a step whose response is held open until the test lets it end
+  let release: () => void = () => {}
   on('turn.step', async function* (_: any, e: any) {
+    if (e.index === 1) await new Promise<void>(resolve => { release = resolve })
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [] }
   })
-  const step = async (index: number, at: number) => {
-    clock.now = start + at
-    const it = ($ as any).turn.step({ turnId: 't1', index, model: 'claude-opus-5-5', messageCount: 1 })
-    for await (const _ of it) { /* drain */ }
-    await settle()
+  const drain = async (index: number) => {
+    for await (const _ of ($ as any).turn.step({ turnId: 't1', index, model: 'claude-opus-5-5', messageCount: 1 })) { /* drain */ }
   }
 
-  await step(0, 0)
-  await step(1, 60000)
+  await ($ as any).turn.start({ text: 'go', turnId: 't1' })
+  await drain(0)
+  await clock.advance(60000)
   expect(jsonFiles(files, DIR)).toEqual([])
-  await step(2, 125000)
-  await step(3, 180000)
-  await step(4, 250000)
-  expect(jsonFiles(files, DIR)).toEqual([
-    `${DIR}/20261204T100205000Z-status-band-sess-1-t1-s2.json`,
-    `${DIR}/20261204T100410000Z-status-band-sess-1-t1-s4.json`,
-  ])
-  expect(JSON.parse(files.get(`${DIR}/20261204T100205000Z-status-band-sess-1-t1-s2.json`)!.text).reason).toBe('step')
+
+  // step 1 is still streaming when 2 minutes pass: the reading isn't held up
+  const long = drain(1)
+  await clock.advance(60000)
+  await settle()
+  expect(jsonFiles(files, DIR)).toEqual([`${DIR}/20261204T100200000Z-status-band-sess-1-t1-s1.json`])
+  expect(JSON.parse(files.get(`${DIR}/20261204T100200000Z-status-band-sess-1-t1-s1.json`)!.text).reason).toBe('step')
+  release()
+  await long
+
+  await drain(2)
+  await clock.advance(120000)
+  await settle()
+  expect(jsonFiles(files, DIR)).toContain(`${DIR}/20261204T100400000Z-status-band-sess-1-t1-s2.json`)
+
+  // the turn's end stops the timer
+  await $.turn.complete({ ...turn(1), durationMs: 250000 } as any)
+  await settle()
+  const ended = jsonFiles(files, DIR)
+  await clock.advance(600000)
+  await settle()
+  expect(jsonFiles(files, DIR)).toEqual(ended)
+  expect(ended.filter(f => /-s\d+\.json$/.test(f))).toHaveLength(2)
 })
 
 test('clears its own stale temp files', { options: { logUsage: true, logDir: DIR } }, async ($, on) => {

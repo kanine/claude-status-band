@@ -122,10 +122,10 @@ async function refresh($: any, git = true) {
 const KEEP_DEFAULT = 25
 const TMP_STALE_MS = 60000
 const MAX_AGE_MS = 24 * 60 * 60 * 1000
-// during a long turn, a reading is also written once the last is this old
+// during a turn, a reading is also written this often
 const MID_TURN_MS = 120000
-// clock time of this session's last spool write, or of its turn's first step
-let lastSpoolAt = 0
+// the main turn in progress: its latest step and the timer writing its readings
+let current: { turnId: string; step: number; timer?: { cancel: () => void } } | undefined
 const SOURCE = 'status-band'
 // the mod's version from its own manifest, read once; undefined when unreadable
 let modVersion: Promise<string | undefined> | undefined
@@ -268,31 +268,42 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // a turn writes a reading every MID_TURN_MS on a timer, so readers aren't left
+  // with the last turn's numbers until it ends, even while one long response
+  // or tool run holds up the next step
+  on('turn.start', ($, e, next) => {
+    if (logging && e.agentId === undefined) {
+      current?.timer?.cancel()
+      const turn: NonNullable<typeof current> = { turnId: e.turnId, step: 0 }
+      current = turn
+      turn.timer = $.clock.every(MID_TURN_MS, () => {
+        if (current !== turn) return
+        spoolDir($, opts.logDir ?? '')
+          .then(dir => (dir ? spoolTurn($, dir, keep, { turnId: turn.turnId, step: turn.step, reason: 'step' }) : undefined))
+          .catch(() => {})
+      })
+    }
+    return next(e)
+  })
+
   on('turn.step', async function* ($, e, next) {
     if (e.agentId === undefined && e.effort !== effort) {
       effort = typeof e.effort === 'number' ? String(e.effort) : e.effort
       refresh($, false).catch(() => {})
     }
+    if (current?.turnId === e.turnId && e.agentId === undefined) current.step = e.index
     const result = yield* next(e)
     // each step is one API response: when the rate limits were last read
-    if (logging && e.agentId === undefined) {
-      const now = await $.clock.now()
-      observedAt = now
-      // a long turn writes a reading every MID_TURN_MS, so readers aren't left
-      // with the last turn's numbers until this one ends
-      if (e.index === 0) lastSpoolAt = now
-      else if (now - lastSpoolAt >= MID_TURN_MS) {
-        lastSpoolAt = now
-        spoolDir($, opts.logDir ?? '')
-          .then(dir => (dir ? spoolTurn($, dir, keep, { turnId: e.turnId, step: e.index, reason: 'step' }) : undefined))
-          .catch(() => {})
-      }
-    }
+    if (logging && e.agentId === undefined) observedAt = await $.clock.now()
     return result
   })
 
   on('turn.complete', ($, e, next) => {
     refresh($).catch(() => {})
+    if (e.agentId === undefined && current !== undefined) {
+      current.timer?.cancel()
+      current = undefined
+    }
     if (logging && e.agentId === undefined) {
       spoolDir($, opts.logDir ?? '')
         .then(dir => (dir ? spoolTurn($, dir, keep, e) : undefined))

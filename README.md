@@ -33,9 +33,9 @@ also steps aside while a survey holds that slot.
 ### Usage files (optional)
 
 Off by default. Turn on **Log usage** (`logUsage`) and, after each turn, the
-band writes one JSON file with the session's usage to a spool folder. During a
-long turn it also writes one after an API response whenever its last file is 2
-minutes old or more, so readers aren't left with the previous turn's numbers:
+band writes one JSON file with the session's usage to a spool folder. While a
+turn runs it also writes one every 2 minutes, even in the middle of a long
+response or tool run, so readers aren't left with the previous turn's numbers:
 
 ```
 ~/.claude/usage-spool/
