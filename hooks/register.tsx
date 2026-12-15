@@ -336,10 +336,14 @@ export const register: Register = (on, options) => {
         : Math.min(Math.max(q.resetsAt - now, 0), window)
       const hasReset = q.resetsAt !== undefined
       const expected = Math.round(((window - left) / window) * 100)
-      const healthy = q.percentUsed <= expected
+      // Headroom under even-burn pace, from the rounded figures, as rainusage
+      // shows it: "♥ N%" under pace, "♥ On Pace" at it, "-N%" over it.
+      const headroom = expected - pct
+      const healthy = headroom >= 0
       const color = hasReset ? (healthy ? 'green' : 'red')
         : 100 - q.percentUsed > 50 ? 'green' : 100 - q.percentUsed >= 25 ? 'yellow' : 'red'
-      return { q, pct, left, color, hasReset, expected, healthy }
+      const health = headroom > 0 ? ` (♥ ${headroom}%)` : headroom === 0 ? ' (♥ On Pace)' : ` (${headroom}%)`
+      return { q, pct, left, color, hasReset, health }
     }
 
     const quotas = data.quotas
@@ -364,7 +368,7 @@ export const register: Register = (on, options) => {
                 <Text>{`${LABELS[x.q.kind]}: `}</Text>
                 <Text color={x.color}>{`${x.pct}% ${duration(x.left)}`}</Text>
                 {x.hasReset
-                  ? <Text color={x.color}>{x.healthy ? ` (♥ ${x.expected}%)` : ` (⚠ ${x.expected}%)`}</Text>
+                  ? <Text color={x.color}>{x.health}</Text>
                   : null}
               </Text>
             ))}

@@ -5,7 +5,7 @@ A Claude Code mod that draws a two-line status band above the prompt in the
 where a `statusLine` command doesn't show.
 
 ```
-user@host:~/projects/my-app                     ctx:9% 5h:10% 2h49m (♥ 43%) / 7d:73% 1d3h (♥ 84%)
+user@host:~/projects/my-app                     ctx:9% 5h:10% 2h49m (♥ 33%) / 7d:73% 1d3h (♥ 11%)
 (main*) [Opus 5.5/Medium]
 ```
 
@@ -16,11 +16,13 @@ user@host:~/projects/my-app                     ctx:9% 5h:10% 2h49m (♥ 43%) / 
 
 ### Quota colours
 
-Each quota shows `used% time-left (♥/⚠ expected%)`. "Expected" is how much of
-the quota you'd have used by now at an even pace through the window.
+Each quota shows `used% time-left (health)`. Health compares usage with the
+expected pace: how much of the quota you'd have used by now at an even pace
+through the window. It is the expected % minus the used %, both rounded first,
+the same figure the rainusage meters show.
 
-- **Green ♥:** at or under the expected pace.
-- **Red ⚠:** ahead of the expected pace.
+- **Green `♥ N%`:** N points under the expected pace (`♥ On Pace` when equal).
+- **Red `-N%`:** N points ahead of the expected pace.
 - With no reset time from the API, the colour is based on what's left:
   green above 50%, yellow from 25–50%, red below 25%.
 
